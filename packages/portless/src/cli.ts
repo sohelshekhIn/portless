@@ -36,6 +36,12 @@ import {
 } from "./tailscale.js";
 import { ensureNgrokAvailable, startNgrok, stopNgrok, stopNgrokProcess } from "./ngrok.js";
 import {
+  ensureCloudflaredAvailable,
+  startCloudflare,
+  stopCloudflare,
+  stopCloudflareProcess,
+} from "./cloudflare.js";
+import {
   inferProjectName,
   detectWorktreePrefix,
   applyWorktreePrefix,
@@ -998,6 +1004,9 @@ function listRoutes(store: RouteStore, proxyPort: number, tls: boolean): void {
     if (route.ngrokUrl) {
       console.log(`    ${colors.gray("ngrok:")} ${colors.green(route.ngrokUrl)}`);
     }
+    if (route.cloudflareUrl) {
+      console.log(`    ${colors.gray("cloudflare:")} ${colors.green(route.cloudflareUrl)}`);
+    }
   }
   console.log();
 }
@@ -1175,6 +1184,7 @@ async function runApp(
   const wantsFunnel = isEnabledEnv(process.env.PORTLESS_FUNNEL);
   const wantsTailscale = wantsFunnel || isEnabledEnv(process.env.PORTLESS_TAILSCALE);
   const wantsNgrok = isEnabledEnv(process.env.PORTLESS_NGROK);
+  const wantsCloudflare = isEnabledEnv(process.env.PORTLESS_CLOUDFLARE);
   let tsBaseUrl: string | undefined;
 
   if (wantsTailscale) {
@@ -1205,6 +1215,23 @@ async function runApp(
       console.error(colors.red(`Error: ${message}`));
       if (message.includes("not found")) {
         console.error(colors.blue("Install ngrok: https://ngrok.com/download"));
+      }
+      process.exit(1);
+    }
+  }
+
+  if (wantsCloudflare) {
+    try {
+      ensureCloudflaredAvailable();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(colors.red(`Error: ${message}`));
+      if (message.includes("not found")) {
+        console.error(
+          colors.blue(
+            "Install cloudflared: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
+          )
+        );
       }
       process.exit(1);
     }
@@ -1328,6 +1355,12 @@ async function runApp(
   let ngrokRouteReady = false;
   let ngrokExitHandled = false;
   let pendingNgrokExit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+  let cloudflareUrl: string | undefined;
+  let cloudflareProcess: Awaited<ReturnType<typeof startCloudflare>> | undefined;
+  let stoppingCloudflare = false;
+  let cloudflareRouteReady = false;
+  let cloudflareExitHandled = false;
+  let pendingCloudflareExit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
 
   const handleNgrokExit = (code: number | null, signal: NodeJS.Signals | null) => {
     if (stoppingNgrok || ngrokExitHandled) return;
@@ -1349,6 +1382,32 @@ async function runApp(
       store.updateRoute(hostname, {
         ngrokUrl: null,
         ngrokPid: null,
+      });
+    } catch {
+      // Best-effort cleanup; non-fatal
+    }
+  };
+
+  const handleCloudflareExit = (code: number | null, signal: NodeJS.Signals | null) => {
+    if (stoppingCloudflare || cloudflareExitHandled) return;
+    if (!cloudflareRouteReady) {
+      pendingCloudflareExit = { code, signal };
+      return;
+    }
+    cloudflareExitHandled = true;
+    cloudflareUrl = undefined;
+    console.warn(
+      colors.yellow(
+        `Warning: Cloudflare tunnel for ${hostname} stopped${formatProcessExitSuffix(
+          code,
+          signal
+        )}. Removing its public URL from the route list.`
+      )
+    );
+    try {
+      store.updateRoute(hostname, {
+        cloudflareUrl: null,
+        cloudflarePid: null,
       });
     } catch {
       // Best-effort cleanup; non-fatal
@@ -1451,6 +1510,66 @@ async function runApp(
     }
   }
 
+  if (wantsCloudflare) {
+    try {
+      cloudflareProcess = await startCloudflare(port, {
+        httpHostHeader: hostname,
+        onExit: handleCloudflareExit,
+      });
+      cloudflareUrl = cloudflareProcess.url;
+      console.log(chalk.green(`  cloudflare -> ${cloudflareUrl}`));
+      console.log(chalk.gray("  (accessible from the public internet via Cloudflare Tunnel)\n"));
+
+      try {
+        store.updateRoute(hostname, {
+          cloudflareUrl,
+          cloudflarePid: cloudflareProcess.pid,
+        });
+      } catch {
+        // Non-fatal: route display metadata only
+      } finally {
+        cloudflareRouteReady = true;
+        if (pendingCloudflareExit) {
+          handleCloudflareExit(pendingCloudflareExit.code, pendingCloudflareExit.signal);
+          pendingCloudflareExit = undefined;
+        }
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(colors.red(`Error: ${message}`));
+      if (message.includes("not found")) {
+        console.error(
+          colors.blue(
+            "Install cloudflared: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
+          )
+        );
+      } else if (message.includes("config file")) {
+        console.error(colors.blue("Quick Tunnels cannot run with a local cloudflared config:"));
+        console.error(colors.cyan("  mv ~/.cloudflared/config.yml ~/.cloudflared/config.yml.bak"));
+      }
+      try {
+        stoppingNgrok = true;
+        stopNgrokProcess(ngrokProcess?.child);
+      } catch {
+        // Best-effort cleanup; non-fatal
+      }
+      try {
+        unregisterTailscale({
+          tailscaleHttpsPort,
+          tailscaleFunnel: wantsFunnel || undefined,
+        });
+      } catch {
+        // Best-effort cleanup; non-fatal
+      }
+      try {
+        removeRoutes(store, hostnames, process.pid);
+      } catch {
+        // Best-effort cleanup; non-fatal
+      }
+      process.exit(1);
+    }
+  }
+
   // Child servers always bind to localhost; the proxy handles cross-device LAN access.
   // Exception: Expo in LAN mode — Metro defaults to LAN and setting HOST=127.0.0.1
   // conflicts with its internal networking, causing HMR WebSocket degradation.
@@ -1511,11 +1630,14 @@ async function runApp(
       ...(lanMode ? { PORTLESS_LAN: "1" } : {}),
       ...(tailscaleUrl ? { PORTLESS_TAILSCALE_URL: tailscaleUrl } : {}),
       ...(ngrokUrl ? { PORTLESS_NGROK_URL: ngrokUrl } : {}),
+      ...(cloudflareUrl ? { PORTLESS_CLOUDFLARE_URL: cloudflareUrl } : {}),
       ...caEnv,
     },
     onCleanup: () => {
       stoppingNgrok = true;
       stopNgrokProcess(ngrokProcess?.child);
+      stoppingCloudflare = true;
+      stopCloudflareProcess(cloudflareProcess?.child);
       try {
         unregisterTailscale({
           tailscaleHttpsPort,
@@ -1590,6 +1712,10 @@ function applySharingFlag(flag: string): boolean {
     process.env.PORTLESS_NGROK = "1";
     return true;
   }
+  if (flag === "--cloudflare") {
+    process.env.PORTLESS_CLOUDFLARE = "1";
+    return true;
+  }
   return false;
 }
 
@@ -1627,6 +1753,7 @@ ${colors.bold("Options:")}
   --tailscale            Share the app on your Tailscale network (tailnet)
   --funnel               Share the app publicly via Tailscale Funnel
   --ngrok                Share the app publicly via ngrok
+  --cloudflare           Share the app publicly via Cloudflare Tunnel
   --help, -h             Show this help
 
 ${colors.bold("Name inference (in order):")}
@@ -1666,7 +1793,7 @@ ${colors.bold("Examples:")}
       console.error(colors.red(`Error: Unknown flag "${args[i]}".`));
       console.error(
         colors.blue(
-          "Known flags: --name, --force, --app-port, --tailscale, --funnel, --ngrok, --help"
+          "Known flags: --name, --force, --app-port, --tailscale, --funnel, --ngrok, --cloudflare, --help"
         )
       );
       process.exit(1);
@@ -1706,7 +1833,9 @@ function parseAppArgs(args: string[]): ParsedAppArgs {
     } else {
       console.error(colors.red(`Error: Unknown flag "${args[i]}".`));
       console.error(
-        colors.blue("Known flags: --force, --app-port, --tailscale, --funnel, --ngrok")
+        colors.blue(
+          "Known flags: --force, --app-port, --tailscale, --funnel, --ngrok, --cloudflare"
+        )
       );
       process.exit(1);
     }
@@ -1732,7 +1861,9 @@ function parseAppArgs(args: string[]): ParsedAppArgs {
     } else {
       console.error(colors.red(`Error: Unknown flag "${args[i]}".`));
       console.error(
-        colors.blue("Known flags: --force, --app-port, --tailscale, --funnel, --ngrok")
+        colors.blue(
+          "Known flags: --force, --app-port, --tailscale, --funnel, --ngrok, --cloudflare"
+        )
       );
       process.exit(1);
     }
@@ -1797,6 +1928,7 @@ ${colors.bold("Examples:")}
   portless myapp --tailscale next dev # -> also https://<node>.ts.net (tailnet)
   portless myapp --funnel next dev    # -> also https://<node>.ts.net (public)
   portless myapp --ngrok next dev     # -> also https://<random>.ngrok.app (public)
+  portless myapp --cloudflare next dev # -> also https://<random>.trycloudflare.com (public)
 
 ${colors.bold("Configuration (portless.json):")}
   Optional. Portless works out of the box by running the "dev" script
@@ -1880,6 +2012,11 @@ ${colors.bold("ngrok sharing:")}
   Requires the ngrok CLI to be installed and authenticated.
   ${colors.cyan("portless myapp --ngrok next dev")}
 
+${colors.bold("Cloudflare sharing:")}
+  Use --cloudflare to expose your dev server to the public internet with
+  Cloudflare Quick Tunnels. Requires the cloudflared CLI to be installed.
+  ${colors.cyan("portless myapp --cloudflare next dev")}
+
 ${colors.bold("Options:")}
   run [--name <name>] <cmd>      Infer project name (or override with --name)
                                 Adds worktree prefix in git worktrees
@@ -1900,6 +2037,7 @@ ${colors.bold("Options:")}
   --tailscale                   Share the app on your Tailscale network (tailnet)
   --funnel                      Share the app publicly via Tailscale Funnel
   --ngrok                       Share the app publicly via ngrok
+  --cloudflare                  Share the app publicly via Cloudflare Tunnel
   --force                       Kill the existing process and take over its route
   --name <name>                 Use <name> as the app name (bypasses subcommand dispatch)
   --                            Stop flag parsing; everything after is passed to the child
@@ -1916,6 +2054,7 @@ ${colors.bold("Environment variables:")}
   PORTLESS_TAILSCALE=1          Share apps on your Tailscale network (same as --tailscale)
   PORTLESS_FUNNEL=1             Share apps publicly via Tailscale Funnel (same as --funnel)
   PORTLESS_NGROK=1              Share apps publicly via ngrok (same as --ngrok)
+  PORTLESS_CLOUDFLARE=1         Share apps publicly via Cloudflare Tunnel (same as --cloudflare)
   PORTLESS_STATE_DIR=<path>     Override the state directory
   PORTLESS=0                    Run command directly without proxy
 
@@ -1926,6 +2065,7 @@ ${colors.bold("Child process environment:")}
   PORTLESS_LAN                  Set to 1 when proxy is in LAN mode
   PORTLESS_TAILSCALE_URL        Tailscale URL of the app (when --tailscale is active)
   PORTLESS_NGROK_URL            ngrok URL of the app (when --ngrok is active)
+  PORTLESS_CLOUDFLARE_URL       Cloudflare Tunnel URL (when --cloudflare is active)
   NODE_EXTRA_CA_CERTS           Path to the portless CA (set when HTTPS is active)
 
 ${colors.bold("Safari / DNS:")}
@@ -2073,6 +2213,10 @@ ${colors.bold("Options:")}
       stopNgrok(route);
       console.log(colors.green(`Stopped ngrok tunnel for ${route.hostname}.`));
     }
+    if (route.cloudflarePid) {
+      stopCloudflare(route);
+      console.log(colors.green(`Stopped Cloudflare tunnel for ${route.hostname}.`));
+    }
   }
 
   const stateDirs = collectStateDirsForCleanup();
@@ -2170,6 +2314,10 @@ ${colors.bold("Options:")}
     if (route.ngrokPid) {
       stopNgrok(route);
       console.log(`  ${route.hostname} - stopped ngrok tunnel`);
+    }
+    if (route.cloudflarePid) {
+      stopCloudflare(route);
+      console.log(`  ${route.hostname} - stopped Cloudflare tunnel`);
     }
   }
 
@@ -4171,7 +4319,13 @@ async function main() {
     process.exit(1);
   }
 
-  const globalBooleanFlags = new Set(["--lan", "--tailscale", "--funnel", "--ngrok"]);
+  const globalBooleanFlags = new Set([
+    "--lan",
+    "--tailscale",
+    "--funnel",
+    "--ngrok",
+    "--cloudflare",
+  ]);
   const globalValueFlags = new Set(["--ip", INTERNAL_LAN_IP_FLAG, "--script"]);
   const childlessCommands = new Set([
     "--help",
@@ -4289,6 +4443,9 @@ async function main() {
   }
   if (stripGlobalFlag("--ngrok", false)) {
     process.env.PORTLESS_NGROK = "1";
+  }
+  if (stripGlobalFlag("--cloudflare", false)) {
+    process.env.PORTLESS_CLOUDFLARE = "1";
   }
 
   // --script flag: override the default "dev" script for zero-arg mode.

@@ -500,4 +500,42 @@ describe("RouteStore", () => {
       expect(routes[0].ngrokPid).toBeUndefined();
     });
   });
+
+  describe("cloudflare metadata", () => {
+    it("persists and loads cloudflare fields via updateRoute", () => {
+      store.addRoute("myapp.localhost", 4123, process.pid);
+      store.updateRoute("myapp.localhost", {
+        cloudflareUrl: "https://abc-123.trycloudflare.com",
+        cloudflarePid: 12345,
+      });
+      const routes = store.loadRoutes();
+      expect(routes).toHaveLength(1);
+      expect(routes[0].cloudflareUrl).toBe("https://abc-123.trycloudflare.com");
+      expect(routes[0].cloudflarePid).toBe(12345);
+    });
+
+    it("clears cloudflare fields via updateRoute", () => {
+      store.addRoute("myapp.localhost", 4123, process.pid);
+      store.updateRoute("myapp.localhost", {
+        cloudflareUrl: "https://abc-123.trycloudflare.com",
+        cloudflarePid: 12345,
+      });
+      store.updateRoute("myapp.localhost", {
+        cloudflareUrl: null,
+        cloudflarePid: null,
+      });
+      const routes = store.loadRoutes();
+      expect(routes).toHaveLength(1);
+      expect(routes[0].cloudflareUrl).toBeUndefined();
+      expect(routes[0].cloudflarePid).toBeUndefined();
+    });
+
+    it("loads routes without cloudflare fields", () => {
+      store.addRoute("legacy.localhost", 4000, process.pid);
+      const routes = store.loadRoutes();
+      expect(routes).toHaveLength(1);
+      expect(routes[0].cloudflareUrl).toBeUndefined();
+      expect(routes[0].cloudflarePid).toBeUndefined();
+    });
+  });
 });
