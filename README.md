@@ -370,6 +370,20 @@ Set `PORTLESS_NGROK=1` in your shell profile or `.env` to enable ngrok by defaul
 
 Requires the ngrok CLI to be installed and authenticated. If ngrok reports an authentication error, run `ngrok config add-authtoken <token>` and try again.
 
+## Cloudflare sharing
+
+Expose your dev server to the public internet with [Cloudflare Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/):
+
+```bash
+portless myapp --cloudflare next dev
+# -> https://myapp.localhost                    (local)
+# -> https://abc-123.trycloudflare.com          (public)
+```
+
+Set `PORTLESS_CLOUDFLARE=1` in your shell profile or `.env` to enable Cloudflare Tunnel by default when portless runs an app. `portless list` shows both local and Cloudflare URLs. The tunnel is cleaned up automatically when the app exits.
+
+Requires the `cloudflared` CLI to be installed. If a local `~/.cloudflared/config.yml` is present, Quick Tunnels may fail until that file is moved aside.
+
 ## Commands
 
 ```bash
@@ -427,6 +441,7 @@ portless service uninstall       # Remove the startup service
 --tailscale                      Share the app on your Tailscale network (tailnet)
 --funnel                         Share the app publicly via Tailscale Funnel
 --ngrok                          Share the app publicly via ngrok
+--cloudflare                     Share the app publicly via Cloudflare Tunnel
 --force                          Kill the existing process and take over its route
 --name <name>                    Use <name> as the app name
 ```
@@ -446,6 +461,7 @@ PORTLESS_SYNC_HOSTS=0            Disable auto-sync of /etc/hosts (on by default)
 PORTLESS_TAILSCALE=1             Share apps on your Tailscale network (same as --tailscale)
 PORTLESS_FUNNEL=1                Share apps publicly via Tailscale Funnel (same as --funnel)
 PORTLESS_NGROK=1                 Share apps publicly via ngrok (same as --ngrok)
+PORTLESS_CLOUDFLARE=1            Share apps publicly via Cloudflare Tunnel (same as --cloudflare)
 PORTLESS_STATE_DIR=<path>        Override the state directory
 
 # Injected into child processes
@@ -454,6 +470,7 @@ HOST                             Usually 127.0.0.1 (omitted for Expo in LAN mode
 PORTLESS_URL                     Primary public URL (e.g. https://myapp.localhost)
 PORTLESS_TAILSCALE_URL           Tailscale URL of the app (when --tailscale is active)
 PORTLESS_NGROK_URL               ngrok URL of the app (when --ngrok is active)
+PORTLESS_CLOUDFLARE_URL          Cloudflare Tunnel URL (when --cloudflare is active)
 NODE_EXTRA_CA_CERTS              Path to the portless CA (when HTTPS is active)
 ```
 
@@ -542,3 +559,4 @@ pnpm format           # Format all files with Prettier
 - macOS, Linux, or Windows
 - Tailscale CLI (optional, for `--tailscale` and `--funnel`)
 - ngrok CLI (optional, for `--ngrok`)
+- cloudflared CLI (optional, for `--cloudflare`)

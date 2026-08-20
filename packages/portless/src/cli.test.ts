@@ -204,6 +204,9 @@ describe("CLI", () => {
       expect(stdout).toContain("--ngrok");
       expect(stdout).toContain("PORTLESS_NGROK");
       expect(stdout).toContain("PORTLESS_NGROK_URL");
+      expect(stdout).toContain("--cloudflare");
+      expect(stdout).toContain("PORTLESS_CLOUDFLARE");
+      expect(stdout).toContain("PORTLESS_CLOUDFLARE_URL");
       expect(stdout).toContain("portless clean");
     });
 
@@ -2298,6 +2301,55 @@ describe("CLI", () => {
         });
         expect(status).toBe(1);
         expect(stderr).toContain("ngrok CLI not found");
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("--cloudflare flag", () => {
+    it("shows --cloudflare in help output", () => {
+      const { status, stdout } = run(["--help"]);
+      expect(status).toBe(0);
+      expect(stdout).toContain("--cloudflare");
+      expect(stdout).toContain("PORTLESS_CLOUDFLARE");
+      expect(stdout).toContain("PORTLESS_CLOUDFLARE_URL");
+    });
+
+    it("fails with actionable message when cloudflared is not installed", () => {
+      const { status, stderr } = run(["--cloudflare", "myapp", "echo", "hello"], {
+        env: { PATH: "/tmp/portless-no-cloudflared-path" },
+      });
+      expect(status).toBe(1);
+      expect(stderr).toContain("cloudflared CLI not found");
+    });
+
+    it("accepts PORTLESS_CLOUDFLARE=1 env var", () => {
+      const { status, stderr } = run(["myapp", "echo", "hello"], {
+        env: { PORTLESS_CLOUDFLARE: "1", PATH: "/tmp/portless-no-cloudflared-path" },
+      });
+      expect(status).toBe(1);
+      expect(stderr).toContain("cloudflared CLI not found");
+    });
+
+    it("accepts --cloudflare after app name", () => {
+      const { status, stderr } = run(["myapp", "--cloudflare", "echo", "hello"], {
+        env: { PATH: "/tmp/portless-no-cloudflared-path" },
+      });
+      expect(status).toBe(1);
+      expect(stderr).toContain("cloudflared CLI not found");
+    });
+
+    it("accepts --cloudflare in run subcommand", () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "portless-cli-cloudflare-run-"));
+      try {
+        fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ name: "test-app" }));
+        const { status, stderr } = run(["run", "--cloudflare", "echo", "hello"], {
+          cwd: tmpDir,
+          env: { PATH: "/tmp/portless-no-cloudflared-path" },
+        });
+        expect(status).toBe(1);
+        expect(stderr).toContain("cloudflared CLI not found");
       } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
