@@ -153,3 +153,14 @@ npx opensrc <owner>/<repo>      # GitHub repo (e.g., npx opensrc vercel/ai)
 ```
 
 <!-- opensrc:end -->
+
+## Cursor Cloud specific instructions
+
+Node.js 24 and pnpm 11.1.3 are preinstalled in the VM snapshot (Node via nvm, pnpm via corepack) and the update script runs `pnpm install`. Standard workflow commands are already documented in the `## Development` section of `README.md` and the root `package.json` scripts (`pnpm build`, `pnpm test`, `pnpm test:e2e`, `pnpm lint`, `pnpm type-check`).
+
+Non-obvious caveats:
+
+- Node version depends on shell type. A non-login shell resolves `node` to `/exec-daemon/node` (v22), which fails the repo's `engines.node >=24`. Node 24 is only the default in login/interactive shells (set in `~/.bashrc` via nvm). Run build/test/lint through a login shell (e.g. `bash -lc 'pnpm build'`); a plain `pnpm install` still works in either shell (only prints a harmless engine warning), which is why the update script stays minimal.
+- Running the proxy end to end needs privileged ports and CA trust. `portless proxy start` binds port 443 and auto-elevates with `sudo` (passwordless sudo is available). It generates a local CA and adds it to the system trust store, so `curl --cacert ~/.portless/ca.pem https://<name>.localhost` works. For an unprivileged run use `portless proxy start -p 1355 --https` or `--no-tls`.
+- Browser trust differs from system trust on Linux. `portless trust` / `proxy start` add the CA to the OS trust store (used by curl/OpenSSL/Node), but Chrome/Chromium use their own NSS store at `~/.pki/nssdb`. To make the browser trust portless HTTPS, add the CA there with `certutil` (from `libnss3-tools`) and fully restart Chrome: `certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "portless Local CA" -i ~/.portless/ca.pem`.
+- End-to-end smoke test: start the proxy, then `portless <name> <dev-cmd>` (it injects `PORT` and registers `<name>.localhost`), then verify routing with `portless list` / `portless doctor` and a curl to `https://<name>.localhost`.
