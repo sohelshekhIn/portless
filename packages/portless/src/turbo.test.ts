@@ -8,6 +8,7 @@ import {
   removeManifest,
   buildNodeOptions,
   hasTurboConfig,
+  resolveTurboChildArgs,
   loaderPath,
   manifestPath,
   loaderSource,
@@ -181,5 +182,110 @@ describe("loaderSource", () => {
     // Verify exactly doubled (not quadrupled from a redundant manual escape).
     expect(source).toContain("C:\\\\Users\\\\test\\\\.portless");
     expect(source).not.toContain("C:\\\\\\\\Users");
+  });
+});
+
+describe("resolveTurboChildArgs", () => {
+  // Regression matrix for #332: only root scripts whose primary command is
+  // portless switch to turbo run; everything else keeps prior behavior.
+
+  it("uses turbo run when root script is portless (#332)", () => {
+    expect(
+      resolveTurboChildArgs({
+        pm: "pnpm",
+        scriptName: "dev",
+        rootScript: "portless",
+      })
+    ).toEqual(["pnpm", "exec", "turbo", "run", "dev"]);
+  });
+
+  it("uses turbo run for portless with flags or env prefixes", () => {
+    expect(
+      resolveTurboChildArgs({
+        pm: "pnpm",
+        scriptName: "dev",
+        rootScript: "portless --force",
+      })
+    ).toEqual(["pnpm", "exec", "turbo", "run", "dev"]);
+    expect(
+      resolveTurboChildArgs({
+        pm: "pnpm",
+        scriptName: "dev",
+        rootScript: "PORT=1 portless",
+      })
+    ).toEqual(["pnpm", "exec", "turbo", "run", "dev"]);
+  });
+
+  it("prefers root script when it wraps turbo", () => {
+    expect(
+      resolveTurboChildArgs({
+        pm: "pnpm",
+        scriptName: "dev",
+        rootScript: "turbo run dev",
+      })
+    ).toEqual(["pnpm", "run", "dev"]);
+    expect(
+      resolveTurboChildArgs({
+        pm: "pnpm",
+        scriptName: "dev",
+        rootScript: "turbo run dev --filter=./apps/*",
+        extraArgs: ["--concurrency=1"],
+      })
+    ).toEqual(["pnpm", "run", "dev", "--concurrency=1"]);
+  });
+
+  it("prefers root script for non-portless commands", () => {
+    expect(
+      resolveTurboChildArgs({
+        pm: "pnpm",
+        scriptName: "dev",
+        rootScript: "next dev",
+      })
+    ).toEqual(["pnpm", "run", "dev"]);
+  });
+
+  it("uses turbo run when root script is missing", () => {
+    expect(
+      resolveTurboChildArgs({
+        pm: "pnpm",
+        scriptName: "dev",
+        rootScript: null,
+      })
+    ).toEqual(["pnpm", "exec", "turbo", "run", "dev"]);
+  });
+
+  it("preserves package-manager-specific turbo argv", () => {
+    expect(
+      resolveTurboChildArgs({
+        pm: "npm",
+        scriptName: "dev",
+        rootScript: "portless",
+      })
+    ).toEqual(["npx", "turbo", "run", "dev"]);
+    expect(
+      resolveTurboChildArgs({
+        pm: "bun",
+        scriptName: "dev",
+        rootScript: null,
+      })
+    ).toEqual(["bunx", "turbo", "run", "dev"]);
+    expect(
+      resolveTurboChildArgs({
+        pm: "yarn",
+        scriptName: "dev",
+        rootScript: "portless",
+        extraArgs: ["--filter=web"],
+      })
+    ).toEqual(["yarn", "exec", "turbo", "run", "dev", "--filter=web"]);
+  });
+
+  it("prefers root script for npm when script is not portless", () => {
+    expect(
+      resolveTurboChildArgs({
+        pm: "npm",
+        scriptName: "dev",
+        rootScript: "turbo run dev",
+      })
+    ).toEqual(["npm", "run", "dev"]);
   });
 });

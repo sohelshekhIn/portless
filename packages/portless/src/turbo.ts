@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { USER_STATE_DIR } from "./cli-utils.js";
+import { scriptInvokesPortless } from "./config.js";
+import type { PackageManager } from "./config.js";
 
 export const LOADER_FILENAME = "turbo-env-loader.cjs";
 export const MANIFEST_FILENAME = "dev-manifest.json";
@@ -100,4 +102,35 @@ export function hasTurboConfig(wsRoot: string): boolean {
   } catch {
     return false;
   }
+}
+
+export interface ResolveTurboChildArgsOptions {
+  pm: PackageManager;
+  scriptName: string;
+  /** Raw root package.json script body, or null when missing/empty. */
+  rootScript: string | null;
+  extraArgs?: string[];
+}
+
+/**
+ * Choose the child argv for turbo-backed multi-app mode.
+ *
+ * Prefer the root package script when it exists and is not portless itself
+ * (custom wrappers like `turbo run dev --filter=…`). When the root script is
+ * missing or is portless, run turbo directly so root `"dev": "portless"` does
+ * not re-enter portless and double-register routes (#332).
+ */
+export function resolveTurboChildArgs(opts: ResolveTurboChildArgsOptions): string[] {
+  const { pm, scriptName, rootScript, extraArgs = [] } = opts;
+  const useRootScript = rootScript !== null && !scriptInvokesPortless(rootScript);
+  if (useRootScript) {
+    return [pm, "run", scriptName, ...extraArgs];
+  }
+  if (pm === "npm") {
+    return ["npx", "turbo", "run", scriptName, ...extraArgs];
+  }
+  if (pm === "bun") {
+    return ["bunx", "turbo", "run", scriptName, ...extraArgs];
+  }
+  return [pm, "exec", "turbo", "run", scriptName, ...extraArgs];
 }

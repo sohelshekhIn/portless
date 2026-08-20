@@ -9,6 +9,7 @@ import {
   resolveScriptCommand,
   detectPackageManager,
   hasScript,
+  scriptInvokesPortless,
   splitCommand,
   isServerCommand,
   loadPackagePortlessConfig,
@@ -462,6 +463,45 @@ describe("hasScript", () => {
   it("returns false when scripts object is missing", () => {
     fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ name: "test" }));
     expect(hasScript("dev", tmpDir)).toBe(false);
+  });
+});
+
+describe("scriptInvokesPortless", () => {
+  it("detects bare portless", () => {
+    expect(scriptInvokesPortless("portless")).toBe(true);
+  });
+
+  it("detects portless with flags", () => {
+    expect(scriptInvokesPortless("portless --force")).toBe(true);
+  });
+
+  it("detects env-prefixed portless", () => {
+    expect(scriptInvokesPortless("PORT=1 portless")).toBe(true);
+    expect(scriptInvokesPortless("NODE_ENV=development PORT=1 portless --force")).toBe(true);
+  });
+
+  it("detects path forms", () => {
+    expect(scriptInvokesPortless("./node_modules/.bin/portless")).toBe(true);
+    expect(scriptInvokesPortless("node_modules/.bin/portless")).toBe(true);
+    // Unquoted backslashes are escape chars in splitCommand; quoted paths keep them.
+    expect(scriptInvokesPortless("'C:\\tools\\portless'")).toBe(true);
+  });
+
+  it("does not match non-portless scripts", () => {
+    expect(scriptInvokesPortless("turbo run dev")).toBe(false);
+    expect(scriptInvokesPortless("turbo run dev --filter=./apps/*")).toBe(false);
+    expect(scriptInvokesPortless("next dev")).toBe(false);
+    expect(scriptInvokesPortless("vite")).toBe(false);
+  });
+
+  it("does not match portless only as an argument", () => {
+    expect(scriptInvokesPortless("echo portless")).toBe(false);
+    expect(scriptInvokesPortless("pnpm exec something --name=portless")).toBe(false);
+  });
+
+  it("returns false for empty script", () => {
+    expect(scriptInvokesPortless("")).toBe(false);
+    expect(scriptInvokesPortless("   ")).toBe(false);
   });
 });
 
