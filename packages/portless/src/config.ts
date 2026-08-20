@@ -178,6 +178,24 @@ export function hasScript(scriptName: string, dir: string): boolean {
   }
 }
 
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/**
+ * True when the script's primary command is portless (after skipping leading
+ * KEY=value env assignments). Used so root orchestrator mode does not re-invoke
+ * itself via `pnpm run <script>` when that script is `portless`.
+ */
+export function scriptInvokesPortless(script: string): boolean {
+  const tokens = splitCommand(script);
+  let i = 0;
+  while (i < tokens.length && ENV_ASSIGNMENT.test(tokens[i]!)) {
+    i++;
+  }
+  const cmd = tokens[i];
+  if (!cmd) return false;
+  return cmd === "portless" || /[/\\]portless$/.test(cmd);
+}
+
 export type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
 
 const LOCK_FILES: [string, PackageManager][] = [

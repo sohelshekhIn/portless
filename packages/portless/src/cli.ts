@@ -108,6 +108,7 @@ import {
   splitCommand,
   detectPackageManager,
   loadPackagePortlessConfig,
+  resolveScriptRaw,
   ConfigValidationError,
 } from "./config.js";
 import type { AppConfig } from "./config.js";
@@ -119,6 +120,7 @@ import {
   removeManifest,
   buildNodeOptions,
   hasTurboConfig,
+  resolveTurboChildArgs,
 } from "./turbo.js";
 import type { ManifestEntry } from "./turbo.js";
 import { buildServiceUninstallSudoArgs, handleService, tryUninstallService } from "./service.js";
@@ -3878,14 +3880,12 @@ async function runWithTurbo(
   console.log("");
 
   const pm = detectPackageManager(wsRoot);
-  const useRootScript = hasScript(scriptName, wsRoot);
-  const turboArgs = useRootScript
-    ? [pm, "run", scriptName, ...extraArgs]
-    : pm === "npm"
-      ? ["npx", "turbo", "run", scriptName, ...extraArgs]
-      : pm === "bun"
-        ? ["bunx", "turbo", "run", scriptName, ...extraArgs]
-        : [pm, "exec", "turbo", "run", scriptName, ...extraArgs];
+  const turboArgs = resolveTurboChildArgs({
+    pm,
+    scriptName,
+    rootScript: resolveScriptRaw(scriptName, wsRoot),
+    extraArgs,
+  });
 
   const turboChild = spawn(turboArgs[0], turboArgs.slice(1), {
     stdio: "inherit",
