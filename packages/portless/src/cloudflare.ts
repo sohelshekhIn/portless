@@ -111,7 +111,10 @@ export function extractCloudflareUrl(output: string): string | null {
 }
 
 export function buildCloudflaredArgs(localPort: number, httpHostHeader?: string): string[] {
-  const args = ["tunnel", "--url", `http://127.0.0.1:${localPort}`];
+  // Prefer HTTP/2 over the default QUIC transport. QUIC needs large UDP
+  // receive buffers and can fail in constrained environments (containers,
+  // CI) with "control stream encountered a failure while serving".
+  const args = ["tunnel", "--protocol", "http2", "--url", `http://127.0.0.1:${localPort}`];
   if (httpHostHeader) {
     args.push("--http-host-header", httpHostHeader);
   }

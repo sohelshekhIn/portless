@@ -68,13 +68,21 @@ describe("cloudflare", () => {
   });
 
   describe("buildCloudflaredArgs", () => {
-    it("forwards HTTP traffic to the local app port", () => {
-      expect(buildCloudflaredArgs(4123)).toEqual(["tunnel", "--url", "http://127.0.0.1:4123"]);
+    it("forwards HTTP traffic to the local app port over HTTP/2", () => {
+      expect(buildCloudflaredArgs(4123)).toEqual([
+        "tunnel",
+        "--protocol",
+        "http2",
+        "--url",
+        "http://127.0.0.1:4123",
+      ]);
     });
 
     it("sets the upstream HTTP host header when requested", () => {
       expect(buildCloudflaredArgs(4123, "myapp.localhost")).toEqual([
         "tunnel",
+        "--protocol",
+        "http2",
         "--url",
         "http://127.0.0.1:4123",
         "--http-host-header",
@@ -125,7 +133,15 @@ describe("cloudflare", () => {
         pid: 12345,
       });
       expect(calls).toEqual([
-        ["tunnel", "--url", "http://127.0.0.1:4123", "--http-host-header", "myapp.localhost"],
+        [
+          "tunnel",
+          "--protocol",
+          "http2",
+          "--url",
+          "http://127.0.0.1:4123",
+          "--http-host-header",
+          "myapp.localhost",
+        ],
       ]);
     });
 
